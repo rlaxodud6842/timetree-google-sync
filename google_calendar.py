@@ -1,5 +1,5 @@
 
-from datetime import timedelta
+from datetime import timedelta,datetime
 from zoneinfo import ZoneInfo
 
 from google.oauth2 import service_account
@@ -78,7 +78,7 @@ def insert_event(service, calendar_id, event):
         body=google_event
     ).execute()
 
-    print("등록 완료:", result["summary"])
+    #print("등록 완료:", result["summary"])
     return result
 
 
@@ -92,7 +92,7 @@ def update_event(service, calendar_id, google_event_id, event):
         body=google_event
     ).execute()
 
-    print("수정 완료:", result["summary"])
+    #print("수정 완료:", result["summary"])
     return result
 
 
@@ -103,7 +103,7 @@ def delete_event(service, calendar_id, google_event_id):
         eventId=google_event_id
     ).execute()
 
-    print("삭제 완료:", google_event_id)
+    #print("삭제 완료:", google_event_id)
 
 
 # Google Calendar의 TimeTree 동기화 일정 조회
@@ -149,27 +149,42 @@ def get_existing_timetree_ids(service, calendar_id):
 def is_event_changed(existing, new_event):
     new_google_event = make_google_event(new_event)
 
-    if existing.get("summary") != new_google_event.get("summary"):
+    # 제목 비교
+    if existing.get("summary", "") != new_google_event.get("summary", ""):
         return True
 
+    # 장소 비교
     if existing.get("location", "") != new_google_event.get("location", ""):
         return True
 
+    # 설명 비교
     if existing.get("description", "") != new_google_event.get("description", ""):
         return True
 
-    old_start = existing.get("start", {})
-    old_end = existing.get("end", {})
+    # 날짜 및 시간 비교
+    def normalize_time(value):
+        if "date" in value:
+            return ("date", value["date"])
 
-    new_start = new_google_event["start"]
-    new_end = new_google_event["end"]
+        dt = datetime.fromisoformat(
+            value["dateTime"].replace("Z", "+00:00")
+        )
 
-    if old_start.get("date") != new_start.get("date"):
-        if old_start.get("dateTime") != new_start.get("dateTime"):
-            return True
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=KST)
 
-    if old_end.get("date") != new_end.get("date"):
-        if old_end.get("dateTime") != new_end.get("dateTime"):
-            return True
+        return ("datetime", dt.astimezone(ZoneInfo("UTC")))
+
+    old_start = normalize_time(existing["start"])
+    new_start = normalize_time(new_google_event["start"])
+
+    old_end = normalize_time(existing["end"])
+    new_end = normalize_time(new_google_event["end"])
+
+    if old_start != new_start:
+        return True
+
+    if old_end != new_end:
+        return True
 
     return False

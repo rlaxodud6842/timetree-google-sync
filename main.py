@@ -38,21 +38,35 @@ print(f"TimeTree 일정 {len(events)}개 조회")
 
 
 # -------------------------
-# 2. 이번 달 일정만 필터링
+# 2. 이번 달 + 다음 달 일정 필터링
 # -------------------------
 
-today = date.today()
+from zoneinfo import ZoneInfo
 
+KST = ZoneInfo("Asia/Seoul")
+
+today = datetime.now(KST).date()
+
+# 이번 달 1일
 start_date = today.replace(day=1)
 
-if today.month == 12:
+# 다다음 달 1일 (종료일은 미포함)
+if today.month == 11:
     end_date = date(today.year + 1, 1, 1)
+elif today.month == 12:
+    end_date = date(today.year + 1, 2, 1)
 else:
-    end_date = date(today.year, today.month + 1, 1)
+    end_date = date(today.year, today.month + 2, 1)
 
 
 def get_event_date(value):
-    return value.date() if isinstance(value, datetime) else value
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=KST)
+
+        return value.astimezone(KST).date()
+
+    return value
 
 
 filtered_events = {
@@ -61,7 +75,10 @@ filtered_events = {
     if start_date <= get_event_date(event["start"]) < end_date
 }
 
-print(f"이번 달 일정 {len(filtered_events)}개")
+print(
+    f"동기화 대상 기간: {start_date} ~ {end_date}"
+)
+print(f"이번 달 + 다음 달 일정 {len(filtered_events)}개")
 
 
 # -------------------------
@@ -82,28 +99,33 @@ existing_events = get_existing_timetree_events(
     GOOGLE_CALENDAR_ID
 )
 
-
 # -------------------------
-# 5. 이번 달에 해당하는 기존 일정만 추리기
+# 5. 동기화 대상 기간의 기존 일정 추리기
 # -------------------------
 
-def is_in_this_month(item):
+def is_in_sync_range(item):
     start = item.get("start", {})
 
     if start.get("date"):
         event_date = date.fromisoformat(start["date"])
+
     else:
-        event_date = datetime.fromisoformat(
+        event_datetime = datetime.fromisoformat(
             start["dateTime"].replace("Z", "+00:00")
-        ).astimezone().date()
+        )
+
+        if event_datetime.tzinfo is None:
+            event_datetime = event_datetime.replace(tzinfo=KST)
+
+        event_date = event_datetime.astimezone(KST).date()
 
     return start_date <= event_date < end_date
 
 
-existing_this_month = {
+existing_in_range = {
     timetree_id: item
     for timetree_id, item in existing_events.items()
-    if is_in_this_month(item)
+    if is_in_sync_range(item)
 }
 
 
@@ -137,12 +159,12 @@ for timetree_id, event in filtered_events.items():
 
 
 # -------------------------
-# 7. 이번 달 삭제 일정
+# 7. 동기화 대상 기간의 삭제 일정
 # -------------------------
 
 deleted_count = 0
 
-for timetree_id, existing in existing_this_month.items():
+for timetree_id, existing in existing_in_range.items():
 
     if timetree_id not in filtered_events:
         delete_event(
@@ -150,6 +172,7 @@ for timetree_id, existing in existing_this_month.items():
             GOOGLE_CALENDAR_ID,
             existing["id"]
         )
+
         deleted_count += 1
 
 
